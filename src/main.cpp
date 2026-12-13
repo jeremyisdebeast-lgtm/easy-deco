@@ -129,26 +129,6 @@ struct $modify(DecoEditorUI, EditorUI) {
         return result;
     }
 
-    // Remove earlier deco around the selected blocks, so pressing Deco twice doesn't stack it.
-    void clearSelectionDeco() {
-        std::vector<CCPoint> blocks;
-        for (auto obj : this->selection()) {
-            if (obj->m_objectType == GameObjectType::Solid) blocks.push_back(obj->getPosition());
-        }
-        std::vector<GameObject*> old;
-        for (auto obj : CCArrayExt<GameObject*>(m_editorLayer->m_objects)) {
-            if (!obj->belongsToGroup(DECO_GROUP)) continue;
-            for (auto p : blocks) {
-                if (ccpDistance(p, obj->getPosition()) < 1.f) {
-                    old.push_back(obj);
-                    break;
-                }
-            }
-        }
-        this->deselectAll();
-        for (auto obj : old) this->deleteObject(obj, true);
-    }
-
     static void message(std::string const& text) {
         FLAlertLayer::create("Easy Deco", text, "OK")->show();
     }
@@ -252,7 +232,6 @@ struct $modify(DecoEditorUI, EditorUI) {
         if (targets.empty()) return message("Select the blocks you want decorated first.");
         if (targets.size() > 1000) return message("Too many blocks. Select 1000 or fewer.");
 
-        this->clearSelectionDeco();
         auto solid = this->solidCells();
         int skipped = 0;
 
