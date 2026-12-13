@@ -31,6 +31,7 @@ struct Theme {
 };
 
 static Theme const THEMES[] = {
+    { "Purple", { 14, 0, 24 }, { 8, 0, 16 },  { 28, 0, 48 }, { 225, 130, 255 }, { 165, 0, 255 },  false },
     { "Blue",  { 12, 14, 30 }, { 8, 10, 24 },  { 10, 16, 70 }, { 130, 175, 255 }, { 40, 80, 255 },   false },
     { "Hell",  { 35, 0, 0 },   { 20, 0, 0 },  { 8, 0, 0 },  { 255, 25, 0 },    { 255, 0, 0 },   true },
     { "Glow",  { 30, 30, 40 }, { 15, 15, 25 }, { 0, 0, 0 }, { 255, 255, 255 }, { 255, 255, 255 }, false },
@@ -38,7 +39,7 @@ static Theme const THEMES[] = {
     { "Neon",  { 15, 0, 35 },  { 10, 0, 25 }, { 5, 0, 10 }, { 255, 0, 220 },   { 160, 0, 255 }, false },
     { "Toxic", { 5, 25, 5 },   { 0, 15, 0 },  { 0, 8, 0 },  { 140, 255, 0 },   { 60, 255, 0 },  true },
 };
-constexpr int THEME_COUNT = 6;
+constexpr int THEME_COUNT = 7;
 
 using Cell = std::pair<int, int>;
 
@@ -251,6 +252,21 @@ struct $modify(DecoEditorUI, EditorUI) {
                     this->sideLine(x, y, 3.5f, 23, 59.7f, 14, i);
                 }
             }
+
+            // Fake 3D: side faces and a back edge, pushed up and to the right.
+            constexpr float DEPTH = 8.f;
+            if (open[0]) {
+                this->place(SQUARE, x + DEPTH / 2, y + 15 + DEPTH / 2, 0, 1, DEPTH / 30, GLOW, FRONT, 0);
+                this->line(x + DEPTH, y + 14 + DEPTH, 0, 30, 1.5f, 4);
+            }
+            if (open[1]) {
+                this->place(SQUARE, x + 15 + DEPTH / 2, y + DEPTH / 2, 0, DEPTH / 30, 1, GLOW, FRONT, 0);
+                this->line(x + 14 + DEPTH, y + DEPTH, 90, 30, 1.5f, 4);
+            }
+            float const slant = DEPTH * 1.414f;
+            if (open[0] && open[3]) this->line(x - 14 + DEPTH / 2, y + 14 + DEPTH / 2, -45, slant, 1.5f, 4);
+            if (open[0] && open[1]) this->line(x + 14 + DEPTH / 2, y + 14 + DEPTH / 2, -45, slant, 1.5f, 4);
+            if (open[2] && open[1]) this->line(x + 14 + DEPTH / 2, y - 14 + DEPTH / 2, -45, slant, 1.5f, 4);
         }
         for (auto const& data : spikes) {
             float x = readKey(data, "2");
