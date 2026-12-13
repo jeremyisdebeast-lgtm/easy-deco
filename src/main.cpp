@@ -92,6 +92,13 @@ struct $modify(DecoEditorUI, EditorUI) {
         deco->m_baseScale = .7f;
         menu->addChild(deco);
 
+        auto theme = CCMenuItemSpriteExtra::create(
+            ButtonSprite::create("Theme"), this, menu_selector(DecoEditorUI::onTheme));
+        theme->setPosition({35.f, size.height / 2 - 45.f});
+        theme->setScale(.6f);
+        theme->m_baseScale = .6f;
+        menu->addChild(theme);
+
         auto clear = CCMenuItemSpriteExtra::create(
             ButtonSprite::create("Clear"), this, menu_selector(DecoEditorUI::onClear));
         clear->setPosition({35.f, size.height / 2 - 10.f});
@@ -215,6 +222,55 @@ struct $modify(DecoEditorUI, EditorUI) {
             });
         }
         return style;
+    }
+
+    struct Fields {
+        int theme = 0;
+    };
+
+    void paint(int channel, ccColor3B color) {
+        auto action = m_editorLayer->m_levelSettings->m_effectManager->getColorAction(channel);
+        if (!action) return;
+        action->m_color = color;
+        action->m_fromColor = color;
+        action->m_toColor = color;
+    }
+
+    // Each press switches to the next color theme.
+    void onTheme(CCObject*) {
+        struct Theme {
+            char const* name;
+            ccColor3B background, ground, glow;
+        };
+        static Theme const themes[] = {
+            { "Hell",   { 45, 0, 0 },    { 90, 10, 0 },  { 255, 90, 0 } },
+            { "Ice",    { 20, 55, 90 },  { 30, 80, 120 }, { 160, 235, 255 } },
+            { "Neon",   { 10, 0, 30 },   { 25, 0, 55 },  { 255, 0, 230 } },
+            { "Toxic",  { 5, 30, 5 },    { 10, 55, 10 }, { 130, 255, 0 } },
+            { "Night",  { 5, 5, 20 },    { 15, 15, 45 }, { 110, 140, 255 } },
+            { "Sunset", { 90, 30, 55 },  { 60, 15, 45 }, { 255, 185, 70 } },
+        };
+        auto const& theme = themes[m_fields->theme];
+        m_fields->theme = (m_fields->theme + 1) % 6;
+
+        this->paint(1000, theme.background);
+        this->paint(1001, theme.ground);
+        this->paint(1009, theme.ground);
+        this->paint(1002, theme.glow); // ground line
+        this->paint(1004, theme.glow); // object color
+
+        // Also tint the custom color channels that the added decoration uses.
+        for (auto obj : CCArrayExt<GameObject*>(m_editorLayer->m_objects)) {
+            if (!obj->belongsToGroup(DECO_GROUP)) continue;
+            for (auto part : { obj->m_baseColor, obj->m_detailColor }) {
+                if (part && part->m_colorID > 0 && part->m_colorID < 1000) {
+                    this->paint(part->m_colorID, theme.glow);
+                }
+            }
+        }
+        m_editorLayer->levelSettingsUpdated();
+
+        Notification::create(fmt::format("{} theme", theme.name))->show();
     }
 
     void onDeco(CCObject*) {
