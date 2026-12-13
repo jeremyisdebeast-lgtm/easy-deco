@@ -18,10 +18,7 @@ constexpr int GLOW = 903;
 
 // Game object IDs.
 constexpr int SQUARE = 211;        // solid square
-constexpr int EDGE_LINE = 468;     // 30 x 2 line
-constexpr int BOX = 69;            // outline square
 constexpr int SIDE_GLOW = 1011;    // gradient, bright at the bottom
-constexpr int CORNER_GLOW = 1012;  // gradient, bright at the bottom left
 
 // Game layer numbers.
 constexpr int BEHIND = 1;
@@ -134,12 +131,25 @@ struct $modify(DecoEditorUI, EditorUI) {
 
     void place(int id, float x, float y, float rotation, float sx, float sy, int channel, int layer, int order) {
         auto data = fmt::format(
-            "1,{},2,{},3,{},6,{},21,{},24,{},25,{},128,{},129,{}",
+            "1,{},2,{},3,{},6,{},21,{},24,{},25,{},128,{},129,{},121,1",
             id, x, y, rotation, channel, layer, order, sx, sy);
         auto made = m_editorLayer->createObjectsFromString(data, true, true);
         if (!made) return;
         for (auto obj : CCArrayExt<GameObject*>(made)) {
             m_editorLayer->addToGroup(obj, DECO_GROUP, false);
+        }
+    }
+
+    void line(float x, float y, float rotation, float length, float thickness, int order) {
+        this->place(SQUARE, x, y, rotation, length / 30.f, thickness / 30.f, LINE, FRONT, order);
+    }
+
+    void box(float x, float y, float size, float rotation) {
+        float radians = rotation * 3.14159265f / 180.f;
+        for (int i = 0; i < 4; i++) {
+            float angle = radians + i * 1.57079633f;
+            this->line(x + std::sin(angle) * size / 2, y + std::cos(angle) * size / 2,
+                rotation + 90.f * i, size, 1.5f, 3);
         }
     }
 
@@ -150,7 +160,7 @@ struct $modify(DecoEditorUI, EditorUI) {
             dx = dy;
             dy = -old;
         }
-        this->place(EDGE_LINE, x + dx, y + dy, rotation + 90.f * side, length / 30.f, 1.f, LINE, FRONT, 4);
+        this->line(x + dx, y + dy, rotation + 90.f * side, length, 2.f, 4);
     }
 
     void onDeco(CCObject*) {
@@ -210,21 +220,21 @@ struct $modify(DecoEditorUI, EditorUI) {
             auto at = cell(ccp(pos.x / 30.f, pos.y / 30.f));
             switch (std::abs(at.first * 3 + at.second * 5) % 4) {
                 case 0: // nested boxes
-                    this->place(BOX, x, y, 0, .65f, .65f, LINE, FRONT, 2);
+                    this->box(x, y, 20, 0);
                     this->place(SQUARE, x, y, 0, .2f, .2f, LINE, FRONT, 3);
                     break;
                 case 1: // circuit traces toward neighboring blocks
-                    this->place(BOX, x, y, 0, .3f, .3f, LINE, FRONT, 3);
+                    this->box(x, y, 9, 0);
                     for (int i = 0; i < 4; i++) {
                         if (!open[i]) this->sideLine(x, y, 0, 10, 90, 10, i);
                     }
                     break;
                 case 2: // diamond
-                    this->place(BOX, x, y, 45, .45f, .45f, LINE, FRONT, 2);
+                    this->box(x, y, 13, 45);
                     break;
                 default: // bars
-                    this->place(EDGE_LINE, x, y + 5, 0, .55f, 1, LINE, FRONT, 2);
-                    this->place(EDGE_LINE, x, y - 5, 0, .55f, 1, LINE, FRONT, 2);
+                    this->line(x, y + 5, 0, 17, 2, 2);
+                    this->line(x, y - 5, 0, 17, 2, 2);
                     break;
             }
 
@@ -239,13 +249,6 @@ struct $modify(DecoEditorUI, EditorUI) {
                     this->sideLine(x, y, 0, 17, 0, 14, i);
                     this->sideLine(x, y, -3.5f, 23, -59.7f, 14, i);
                     this->sideLine(x, y, 3.5f, 23, 59.7f, 14, i);
-                }
-
-                // Soft corner where two open sides meet.
-                int next = (i + 1) % 4;
-                if (open[next]) {
-                    this->place(CORNER_GLOW, x + (DX[i] + DX[next]) * .85f, y + (DY[i] + DY[next]) * .85f,
-                        90.f * i, .7f, .7f, GLOW, BEHIND, 1);
                 }
             }
         }
@@ -264,7 +267,7 @@ struct $modify(DecoEditorUI, EditorUI) {
                 float radians = turn * 3.14159265f / 180.f;
                 float rx = dx * std::cos(radians) + dy * std::sin(radians);
                 float ry = -dx * std::sin(radians) + dy * std::cos(radians);
-                this->place(EDGE_LINE, x + rx, y + ry, angle + turn, 33.f / 30.f, 1, LINE, FRONT, 5);
+                this->line(x + rx, y + ry, angle + turn, 33, 2, 5);
             }
             this->place(SIDE_GLOW, x, y, turn + (flipped ? 180.f : 0.f), .8f, .8f, GLOW, BEHIND, 1);
         }
