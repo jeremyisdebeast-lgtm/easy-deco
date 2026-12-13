@@ -1,6 +1,9 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/EditorUI.hpp>
 #include <cmath>
+#include <map>
+#include <sstream>
+#include <string>
 #include <set>
 #include <utility>
 #include <vector>
@@ -10,9 +13,61 @@ using namespace geode::prelude;
 // Everything this mod adds goes in this group, so Clear can find it again.
 constexpr int DECO_GROUP = 9999;
 
-constexpr int OUTLINE_ID = 467; // edge line
-constexpr int GLOW_ID = 503;    // edge glow
-constexpr int INNER_ID = 211;   // plain square
+// One decoration object, stored relative to the block it belongs to.
+struct Piece {
+    float dx, dy;
+    std::string data; // the game's own save string: "key,value,key,value..."
+};
+
+// Which sides of a block are open (1 up, 2 right, 4 down, 8 left) -> its decoration.
+using Style = std::map<int, std::vector<Piece>>;
+using Cell = std::pair<int, int>;
+using Props = std::vector<std::pair<std::string, std::string>>;
+
+static Props parse(std::string const& data) {
+    Props props;
+    std::stringstream in(data);
+    std::string key, value;
+    while (std::getline(in, key, ',') && std::getline(in, value, ',')) {
+        props.emplace_back(key, value);
+    }
+    return props;
+}
+
+static float read(Props const& props, std::string const& key) {
+    for (auto const& [k, v] : props) {
+        if (k == key) return utils::numFromString<float>(v).unwrapOr(0.f);
+    }
+    return 0.f;
+}
+
+static void write(Props& props, std::string const& key, float value) {
+    for (auto& [k, v] : props) {
+        if (k == key) {
+            v = fmt::format("{}", value);
+            return;
+        }
+    }
+    props.emplace_back(key, fmt::format("{}", value));
+}
+
+static Cell cell(CCPoint p) {
+    return { static_cast<int>(std::lround(p.x)), static_cast<int>(std::lround(p.y)) };
+}
+
+static int openSides(std::set<Cell> const& solid, CCPoint p) {
+    int mask = 0;
+    if (!solid.contains(cell(ccp(p.x, p.y + 30)))) mask |= 1;
+    if (!solid.contains(cell(ccp(p.x + 30, p.y)))) mask |= 2;
+    if (!solid.contains(cell(ccp(p.x, p.y - 30)))) mask |= 4;
+    if (!solid.contains(cell(ccp(p.x - 30, p.y)))) mask |= 8;
+    return mask;
+}
+
+// Turn a mask clockwise by a number of quarter turns.
+static int turn(int mask, int quarters) {
+    return ((mask << quarters) | (mask >> (4 - quarters))) & 15;
+}
 
 struct $modify(DecoEditorUI, EditorUI) {
     bool init(LevelEditorLayer* layer) {
@@ -23,6 +78,13 @@ struct $modify(DecoEditorUI, EditorUI) {
         this->addChild(menu, 100);
 
         auto size = CCDirector::get()->getWinSize();
+        auto learn = CCMenuItemSpriteExtra::create(
+            ButtonSprite::create("Learn"), this, menu_selector(DecoEditorUI::onLearn));
+        learn->setPosition({35.f, size.height / 2 + 60.f});
+        learn->setScale(.6f);
+        learn->m_baseScale = .6f;
+        menu->addChild(learn);
+
         auto deco = CCMenuItemSpriteExtra::create(
             ButtonSprite::create("Deco"), this, menu_selector(DecoEditorUI::onDeco));
         deco->setPosition({35.f, size.height / 2 + 25.f});
@@ -49,63 +111,194 @@ struct $modify(DecoEditorUI, EditorUI) {
         for (auto obj : old) this->deleteObject(obj, true);
     }
 
-    void place(int id, CCPoint pos, float rotation, float scale) {
-        auto obj = m_editorLayer->createObject(id, pos, true);
-        if (!obj) return;
-        if (rotation != 0.f) obj->setRotation(rotation);
-        if (scale != 1.f) {
-            obj->updateCustomScaleX(scale);
-            obj->updateCustomScaleY(scale);
+    std::set<Cell> solidCells() {
+        std::set<Cell> solid;
+        for (auto obj : CCArrayExt<GameObject*>(m_editorLayer->m_objects)) {
+            if (obj->m_objectType == GameObjectType::Solid) solid.insert(cell(obj->getPosition()));
         }
-        m_editorLayer->addToGroup(obj, DECO_GROUP, false);
+        return solid;
     }
 
-    static std::pair<int, int> cell(CCPoint p) {
-        return { static_cast<int>(std::lround(p.x)), static_cast<int>(std::lround(p.y)) };
+    std::vector<GameObject*> selection() {
+        std::vector<GameObject*> result;
+        if (auto many = this->getSelectedObjects(); many && many->count() > 0) {
+            for (auto obj : CCArrayExt<GameObject*>(many)) result.push_back(obj);
+        } else if (m_selectedObject) {
+            result.push_back(m_selectedObject);
+        }
+        return result;
+    }
+
+    // Remove earlier deco around the selected blocks, so pressing Deco twice doesn't stack it.
+    void clearSelectionDeco() {
+        std::vector<CCPoint> blocks;
+        for (auto obj : this->selection()) {
+            if (obj->m_objectType == GameObjectType::Solid) blocks.push_back(obj->getPosition());
+        }
+        std::vector<GameObject*> old;
+        for (auto obj : CCArrayExt<GameObject*>(m_editorLayer->m_objects)) {
+            if (!obj->belongsToGroup(DECO_GROUP)) continue;
+            for (auto p : blocks) {
+                if (ccpDistance(p, obj->getPosition()) < 1.f) {
+                    old.push_back(obj);
+                    break;
+                }
+            }
+        }
+        this->deselectAll();
+        for (auto obj : old) this->deleteObject(obj, true);
+    }
+
+    static void message(std::string const& text) {
+        FLAlertLayer::create("Easy Deco", text, "OK")->show();
     }
 
     void onClear(CCObject*) {
         this->clearDeco();
     }
 
-    void onDeco(CCObject*) {
-        this->clearDeco();
-
-        // Use the selected blocks, or every block if nothing is selected.
-        auto selected = this->getSelectedObjects();
-        bool useSelection = selected && selected->count() > 0;
-        auto source = useSelection ? selected : m_editorLayer->m_objects;
-
-        std::set<std::pair<int, int>> solid;
-        for (auto obj : CCArrayExt<GameObject*>(m_editorLayer->m_objects)) {
-            if (obj->m_objectType == GameObjectType::Solid) solid.insert(cell(obj->getPosition()));
-        }
-
-        // Copy first: placing objects changes the level's object list.
-        std::vector<CCPoint> blocks;
-        for (auto obj : CCArrayExt<GameObject*>(source)) {
-            if (obj->m_objectType == GameObjectType::Solid) blocks.push_back(obj->getPosition());
-        }
-        if (blocks.size() > 3000) {
-            FLAlertLayer::create("Easy Deco", "Too many blocks. Select 3000 or fewer.", "OK")->show();
-            return;
-        }
-
-        struct Side { float dx, dy, rotation; };
-        constexpr Side sides[] = { {0, 30, 0}, {30, 0, 90}, {0, -30, 180}, {-30, 0, 270} };
-
-        for (auto pos : blocks) {
-            bool buried = true;
-            for (auto side : sides) {
-                auto next = ccp(pos.x + side.dx, pos.y + side.dy);
-                if (solid.contains(cell(next))) continue;
-                buried = false;
-                this->place(OUTLINE_ID, pos, side.rotation, 1.f);
-                this->place(GLOW_ID, next, side.rotation, 1.f);
+    void onLearn(CCObject*) {
+        std::vector<GameObject*> blocks, deco;
+        std::set<Cell> used;
+        for (auto obj : this->selection()) {
+            if (obj->m_objectType == GameObjectType::Solid && used.insert(cell(obj->getPosition())).second) {
+                blocks.push_back(obj);
+            } else if (obj->m_objectType == GameObjectType::Solid || obj->m_objectType == GameObjectType::Decoration) {
+                deco.push_back(obj);
             }
-            if (buried) this->place(INNER_ID, pos, 0.f, .5f);
+        }
+        if (blocks.empty() || deco.empty()) {
+            return message("Select your decorated blocks AND their decoration, then press Learn.");
         }
 
-        Notification::create(fmt::format("Decorated {} blocks", blocks.size()))->show();
+        // Each decoration object belongs to the closest selected block.
+        std::vector<std::vector<Piece>> pieces(blocks.size());
+        for (auto obj : deco) {
+            size_t best = 0;
+            float bestDistance = 1e9f;
+            for (size_t i = 0; i < blocks.size(); i++) {
+                auto d = ccpSub(obj->getPosition(), blocks[i]->getPosition());
+                float distance = d.x * d.x + d.y * d.y;
+                if (distance < bestDistance) {
+                    best = i;
+                    bestDistance = distance;
+                }
+            }
+            if (bestDistance > 45.f * 45.f) continue;
+
+            auto block = parse(std::string(blocks[best]->getSaveString(m_editorLayer)));
+            std::string data(obj->getSaveString(m_editorLayer));
+            auto props = parse(data);
+            pieces[best].push_back({
+                read(props, "2") - read(block, "2"),
+                read(props, "3") - read(block, "3"),
+                data
+            });
+        }
+
+        auto solid = this->solidCells();
+        Style style;
+        for (size_t i = 0; i < blocks.size(); i++) {
+            int mask = openSides(solid, blocks[i]->getPosition());
+            if (pieces[i].size() > style[mask].size()) style[mask] = pieces[i];
+        }
+
+        std::string saved;
+        int shapes = 0;
+        for (auto const& [mask, list] : style) {
+            if (list.empty()) continue;
+            shapes++;
+            for (auto const& p : list) {
+                saved += fmt::format("{}|{}|{}|{}\n", mask, p.dx, p.dy, p.data);
+            }
+        }
+        if (shapes == 0) return message("No decoration was close enough to the blocks.");
+        Mod::get()->setSavedValue<std::string>("style", saved);
+        message(fmt::format("Learned {} block shapes. Now select other blocks and press Deco.", shapes));
+    }
+
+    static Style loadStyle() {
+        Style style;
+        std::stringstream in(Mod::get()->getSavedValue<std::string>("style"));
+        std::string line;
+        while (std::getline(in, line)) {
+            std::stringstream parts(line);
+            std::string mask, dx, dy, data;
+            std::getline(parts, mask, '|');
+            std::getline(parts, dx, '|');
+            std::getline(parts, dy, '|');
+            std::getline(parts, data);
+            style[utils::numFromString<int>(mask).unwrapOr(0)].push_back({
+                utils::numFromString<float>(dx).unwrapOr(0.f),
+                utils::numFromString<float>(dy).unwrapOr(0.f),
+                data
+            });
+        }
+        return style;
+    }
+
+    void onDeco(CCObject*) {
+        auto style = loadStyle();
+        if (style.empty()) return message("Decorate a few blocks yourself, select it all and press Learn first.");
+
+        // Work out every position before placing anything.
+        std::vector<std::pair<CCPoint, Props>> targets;
+        std::set<Cell> used;
+        for (auto obj : this->selection()) {
+            if (obj->m_objectType != GameObjectType::Solid) continue;
+            if (!used.insert(cell(obj->getPosition())).second) continue;
+            targets.emplace_back(obj->getPosition(), parse(std::string(obj->getSaveString(m_editorLayer))));
+        }
+        if (targets.empty()) return message("Select the blocks you want decorated first.");
+        if (targets.size() > 1000) return message("Too many blocks. Select 1000 or fewer.");
+
+        this->clearSelectionDeco();
+        auto solid = this->solidCells();
+        int skipped = 0;
+
+        for (auto const& [pos, block] : targets) {
+            int mask = openSides(solid, pos);
+            std::vector<Piece> const* list = nullptr;
+            int quarters = 0;
+            // Use the same shape if it was taught, otherwise rotate one that was.
+            for (; quarters < 4; quarters++) {
+                auto found = style.find(turn(mask, (4 - quarters) % 4));
+                if (found != style.end()) {
+                    list = &found->second;
+                    break;
+                }
+            }
+            if (!list) {
+                skipped++;
+                continue;
+            }
+
+            for (auto const& piece : *list) {
+                float dx = piece.dx, dy = piece.dy;
+                for (int i = 0; i < quarters; i++) {
+                    float old = dx;
+                    dx = dy;
+                    dy = -old;
+                }
+                auto props = parse(piece.data);
+                write(props, "2", read(block, "2") + dx);
+                write(props, "3", read(block, "3") + dy);
+                if (quarters) write(props, "6", read(props, "6") + 90.f * quarters);
+
+                std::string data;
+                for (auto const& [k, v] : props) data += k + "," + v + ",";
+                data.pop_back();
+
+                auto made = m_editorLayer->createObjectsFromString(data, true, true);
+                if (!made) continue;
+                for (auto obj : CCArrayExt<GameObject*>(made)) {
+                    m_editorLayer->addToGroup(obj, DECO_GROUP, false);
+                }
+            }
+        }
+        this->deselectAll();
+
+        Notification::create(fmt::format(
+            "Decorated {} blocks, skipped {}", targets.size() - skipped, skipped))->show();
     }
 };
