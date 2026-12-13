@@ -3,7 +3,7 @@
     "gd": { "win": "2.2091", "android": "2.2091", "mac": "2.2091", "ios": "2.2091" },
     "id": "homemade.easy-deco",
     "name": "Easy Deco",
-    "version": "v2.1.0",
+    "version": "v3.0.0",
     "developer": "homemade",
-    "description": "Decorate a few blocks, then copy that style onto others."
+    "description": "Select blocks and tap Deco for themed outlines and glow."
 }
