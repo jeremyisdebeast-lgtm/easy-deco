@@ -34,13 +34,14 @@ struct Theme {
 };
 
 static Theme const THEMES[] = {
+    { "Blue",  { 12, 14, 30 }, { 8, 10, 24 },  { 10, 16, 70 }, { 130, 175, 255 }, { 40, 80, 255 },   false },
     { "Hell",  { 35, 0, 0 },   { 20, 0, 0 },  { 8, 0, 0 },  { 255, 25, 0 },    { 255, 0, 0 },   true },
     { "Glow",  { 30, 30, 40 }, { 15, 15, 25 }, { 0, 0, 0 }, { 255, 255, 255 }, { 255, 255, 255 }, false },
     { "Ice",   { 10, 35, 65 }, { 5, 20, 45 }, { 0, 10, 25 }, { 190, 240, 255 }, { 60, 180, 255 }, false },
     { "Neon",  { 15, 0, 35 },  { 10, 0, 25 }, { 5, 0, 10 }, { 255, 0, 220 },   { 160, 0, 255 }, false },
     { "Toxic", { 5, 25, 5 },   { 0, 15, 0 },  { 0, 8, 0 },  { 140, 255, 0 },   { 60, 255, 0 },  true },
 };
-constexpr int THEME_COUNT = 5;
+constexpr int THEME_COUNT = 6;
 
 using Cell = std::pair<int, int>;
 
@@ -172,8 +173,16 @@ struct $modify(DecoEditorUI, EditorUI) {
             if (!decorated.insert(cell(obj->getPosition())).second) continue;
             targets.emplace_back(obj->getPosition(), std::string(obj->getSaveString(m_editorLayer)));
         }
-        if (targets.empty()) {
-            FLAlertLayer::create("Easy Deco", "Select some blocks that are not decorated yet.", "OK")->show();
+        // Spikes get a colored outline drawn over them. Their hitboxes don't change.
+        std::vector<std::string> spikes;
+        for (auto obj : this->selection()) {
+            if (obj->m_objectID == 8 && !obj->belongsToGroup(DECO_GROUP)) {
+                spikes.emplace_back(std::string(obj->getSaveString(m_editorLayer)));
+            }
+        }
+
+        if (targets.empty() && spikes.empty()) {
+            FLAlertLayer::create("Easy Deco", "Select some blocks or spikes to decorate.", "OK")->show();
             return;
         }
         if (targets.size() > 1000) {
@@ -187,10 +196,7 @@ struct $modify(DecoEditorUI, EditorUI) {
             float x = readKey(data, "2");
             float y = readKey(data, "3");
 
-            // Inside of the block: dark fill, a box and a small diamond.
             this->place(SQUARE, x, y, 0, 1, 1, FILL, FRONT, 1);
-            this->place(BOX, x, y, 0, .6f, .6f, LINE, FRONT, 2);
-            this->place(SQUARE, x, y, 45, .18f, .18f, LINE, FRONT, 3);
 
             // Sides: 0 up, 1 right, 2 down, 3 left.
             static float const DX[] = { 0, 30, 0, -30 };
@@ -198,6 +204,28 @@ struct $modify(DecoEditorUI, EditorUI) {
             bool open[4];
             for (int i = 0; i < 4; i++) {
                 open[i] = !solid.contains(cell(ccp(pos.x + DX[i], pos.y + DY[i])));
+            }
+
+            // Inside pattern, picked by position so it varies but stays the same each time.
+            auto at = cell(ccp(pos.x / 30.f, pos.y / 30.f));
+            switch (std::abs(at.first * 3 + at.second * 5) % 4) {
+                case 0: // nested boxes
+                    this->place(BOX, x, y, 0, .65f, .65f, LINE, FRONT, 2);
+                    this->place(SQUARE, x, y, 0, .2f, .2f, LINE, FRONT, 3);
+                    break;
+                case 1: // circuit traces toward neighboring blocks
+                    this->place(BOX, x, y, 0, .3f, .3f, LINE, FRONT, 3);
+                    for (int i = 0; i < 4; i++) {
+                        if (!open[i]) this->sideLine(x, y, 0, 10, 90, 10, i);
+                    }
+                    break;
+                case 2: // diamond
+                    this->place(BOX, x, y, 45, .45f, .45f, LINE, FRONT, 2);
+                    break;
+                default: // bars
+                    this->place(EDGE_LINE, x, y + 5, 0, .55f, 1, LINE, FRONT, 2);
+                    this->place(EDGE_LINE, x, y - 5, 0, .55f, 1, LINE, FRONT, 2);
+                    break;
             }
 
             for (int i = 0; i < 4; i++) {
@@ -220,6 +248,25 @@ struct $modify(DecoEditorUI, EditorUI) {
                         90.f * i, .7f, .7f, GLOW, BEHIND, 1);
                 }
             }
+        }
+        for (auto const& data : spikes) {
+            float x = readKey(data, "2");
+            float y = readKey(data, "3");
+            float turn = readKey(data, "6");
+            bool flipped = readKey(data, "5") != 0.f;
+
+            // Left and right sides of the triangle, turned to match the spike.
+            for (float side : { -1.f, 1.f }) {
+                float dx = 7.f * side;
+                float dy = 0.f;
+                float angle = 63.4f * side;
+                if (flipped) angle = -angle;
+                float radians = turn * 3.14159265f / 180.f;
+                float rx = dx * std::cos(radians) + dy * std::sin(radians);
+                float ry = -dx * std::sin(radians) + dy * std::cos(radians);
+                this->place(EDGE_LINE, x + rx, y + ry, angle + turn, 33.f / 30.f, 1, LINE, FRONT, 5);
+            }
+            this->place(SIDE_GLOW, x, y, turn + (flipped ? 180.f : 0.f), .8f, .8f, GLOW, BEHIND, 1);
         }
         this->deselectAll();
 
