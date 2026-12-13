@@ -3,6 +3,9 @@ on:
   workflow_dispatch:
   push:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     strategy:
@@ -33,3 +36,7 @@ jobs:
         with:
           name: Build Output
           path: ${{ steps.build.outputs.build-output }}
+      - name: Make download link
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "build-${{ github.run_number }}" "${{ steps.build.outputs.build-output }}"/*.geode --repo "${{ github.repository }}" --title "Easy Deco" --notes "Download the .geode file below."
